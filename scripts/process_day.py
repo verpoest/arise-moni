@@ -24,6 +24,8 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONF = utils.load_config(os.path.join(ROOT_DIR, "config", "common.env"))
 DATA_DIR = CONF.get("DATA_DIR", "./data")
 WEB_DIR = CONF.get("WEB_DIR", os.path.join(ROOT_DIR, "web"))
+# events read per file to derive the corrections for the processed spectra
+SPECTRA_CORR_EVENTS = int(CONF.get("SPECTRA_CORR_EVENTS", analyze_file.N_CORR_EVENTS))
 
 # Define which keys from analyze_single_file are heavy Numpy arrays
 # These will be stacked, passed to plotting, and saved to .npz
@@ -66,7 +68,7 @@ def process_day(date_obj):
             continue
 
         try:
-            result = analyze_file.analyze_single_file(filepath, n_events=1000)
+            result = analyze_file.analyze_single_file(filepath, n_events=1000, n_corr_events=SPECTRA_CORR_EVENTS)
         except Exception as e:
             print(f"  ERROR processing {os.path.basename(filepath)}: {e}")
             continue
@@ -105,7 +107,8 @@ def process_day(date_obj):
             'timestamps': timestamps,
             'hours': [timestamp_to_hour(ts) for ts in timestamps],
             'filenames': [f['filename'] for f in file_list],
-            'rate_estimates': [f['rate_estimate'] for f in file_list]
+            'rate_estimates': [f['rate_estimate'] for f in file_list],
+            'spectra_processing': [f['spectra_processing'] for f in file_list]
         }
         
         metadata_for_json[station] = []
@@ -164,13 +167,15 @@ def generate_daily_plots(station_data, output_dir):
     station_data : dict
         Key: Station Name (e.g., 's1')
         Value: Dict containing stacked arrays:
-               - 'spectra': (N_files, 3, 2, 1025)
+               - 'spectra': (N_files, 3, 2, 1025), median spectra of the processed waveforms
                - 'rms':     (N_files, N_events, 3, 2)
                - 'roi':     (N_files, N_events, 3)
                - 'start_ch':(N_files, N_events, 3)
                - 'timestamps': List of strings
                - 'hours':   List of ints (0-23), rounded from timestamps
                - 'rate_estimates': List of floats
+               - 'spectra_processing': List of strings, how each file's spectra were processed
+                 ("failed: ..." where they are NaN)
     output_dir : str
         Path where PNGs should be saved.
     """
@@ -186,25 +191,36 @@ def generate_daily_plots(station_data, output_dir):
         hours = data['hours']
         day = timestamps[0].split('T')[0]
 
-        # Daily median spectrum (all antennas, all channels)
-        median_spec = np.median(data['spectra'], axis=0)
+        # Files whose waveforms could not be processed have NaN spectra (reason in 'spectra_processing')
+        spectra_ok = np.isfinite(data['spectra']).all(axis=(1, 2, 3))
+        no_spectra_note = None
+        if not spectra_ok.any():
+            reasons = sorted(set(data['spectra_processing']))
+            no_spectra_note = "No processed spectra:\n" + "\n".join(reasons[:3])
+
+        # Daily median spectrum (all antennas, all channels) over the files with processed spectra
         freq = scipy.fft.rfftfreq(2048, d=(1/800e6))
 
-        i = 0
         plt.figure(figsize=(8, 5))
-        for iant in range(3):
-            for ich in range(2):
-                plt.plot(freq[1:] / 1e6, median_spec[iant][ich][1:], label=f"Ant {iant+1}, Ch {ich}", color=colors[iant*2 + ich], alpha=0.75)
-        plt.yscale('log')
-        plt.legend(ncol=3, loc='upper right')
-        plt.title(f"{station} - {day} - raw spectrum")
+        if no_spectra_note is None:
+            median_spec = np.median(data['spectra'][spectra_ok], axis=0)
+            for iant in range(3):
+                for ich in range(2):
+                    plt.plot(freq[1:] / 1e6, median_spec[iant][ich][1:], label=f"Ant {iant+1}, Ch {ich}", color=colors[iant*2 + ich], alpha=0.75)
+            plt.yscale('log')
+            plt.legend(ncol=3, loc='upper right')
+            plt.ylim(1e2, 1e5)
+        else:
+            plt.text(0.5, 0.5, no_spectra_note, ha='center', va='center', wrap=True, transform=plt.gca().transAxes)
+        n_files = len(spectra_ok)
+        n_note = f" ({spectra_ok.sum()}/{n_files} files)" if spectra_ok.sum() < n_files else ""
+        plt.title(f"{station} - {day} - processed spectrum{n_note}")
         plt.xlabel("Frequency (MHz)")
         plt.ylabel("Median Spectrum (a.u.)")
         plt.xlim(0, 400)
-        plt.ylim(1e2, 1e5)
         plt.savefig(os.path.join(output_dir, f"{station}_daily_spectrum.png"), bbox_inches='tight', dpi=400)
         plt.close()
-        
+
         # Daily Spectrogram (all stations, antenna 1, channels averaged)
         # spectra shape: (N_files, 3, 2, 1025) -> mean -> (N_files, 3, 1025)
         avg_daily_spec = np.mean(data['spectra'], axis=2)[:, 0, 1:]
@@ -219,13 +235,17 @@ def generate_daily_plots(station_data, output_dir):
         hour_edges = np.arange(25) - 0.5
 
         fig, ax = plt.subplots(figsize=(10, 8))
-        mesh = ax.pcolormesh(hour_edges, freq_edges, spectrogram_full.T,
-                             cmap='viridis', norm=LogNorm(), shading='flat')
+        if no_spectra_note is None:
+            mesh = ax.pcolormesh(hour_edges, freq_edges, spectrogram_full.T,
+                                 cmap='viridis', norm=LogNorm(), shading='flat')
+            plt.colorbar(mesh, ax=ax, label='Median Spectrum (a.u.)')
+        else:
+            ax.text(0.5, 0.5, no_spectra_note, ha='center', va='center', wrap=True, transform=ax.transAxes)
         ax.set_xlim(-0.5, 23.5)
+        ax.set_ylim(0, 400)
         ax.set_xticks(range(24))
         ax.set_xticklabels([f"{h}:00" for h in range(24)], rotation=45, ha='right')
-        plt.colorbar(mesh, ax=ax, label='Median Spectrum (a.u.)')
-        ax.set_title(f"{station} - {day} Daily Spectrogram")
+        ax.set_title(f"{station} - {day} Daily Spectrogram (processed)")
         ax.set_xlabel("Hour (UTC)")
         ax.set_ylabel("Frequency (MHz)")
         plt.savefig(os.path.join(output_dir, f"{station}_daily_spectrogram.png"), bbox_inches='tight', dpi=400)

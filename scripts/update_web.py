@@ -423,7 +423,7 @@ def update_website():
                     <h3>Plots</h3>
                     <ul>
                         <li><strong>Event Rates</strong> &mdash; Estimated trigger rate (Hz) per station at each hour. Expected to be near 100 Hz.</li>
-                        <li><strong>Median Spectrum</strong> &mdash; Median frequency spectrum (0&ndash;400 MHz) across all events in all hourly files, shown per antenna and channel.</li>
+                        <li><strong>Median Spectrum</strong> &mdash; Median frequency spectrum (0&ndash;400 MHz) across all events in all hourly files, shown per antenna and channel. The waveforms are processed as in production first (bitshift ROI correction, readout repair, capacitor and readout offsets, stitching, chip offsets, mean of the two copies), with corrections derived from the first events of each file.</li>
                         <li><strong>Spectrogram</strong> &mdash; Frequency content throughout the day (antenna 1, both channels averaged).</li>
                         <li><strong>RMS Stability</strong> &mdash; Violin plots of waveform RMS (ADC counts) per antenna at each hour.</li>
                     </ul>

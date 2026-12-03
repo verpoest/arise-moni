@@ -8,6 +8,9 @@ import matplotlib.pyplot as plt
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import utils
+import processing
+
+N_CORR_EVENTS = 5000  # events read to derive the corrections for the processed spectra (arise-filter: 20000)
 
 
 def parse_filename_info(filepath):
@@ -44,11 +47,11 @@ def parse_filename_info(filepath):
 def calc_median_spectrum(waveforms):
     '''Calculate the median frequency spectrum over a number of waveforms.
     This assumes sampling rate of 800 MHz and 2048 bin waveforms.
-    
+
     Parameters
     ----------
     waveforms : numpy.ndarray
-        A 2D NumPy array of shape (N_events, 2048) containing waveforms.
+        An array of shape (..., N_events, 2048) containing waveforms.
 
     Returns
     -------
@@ -57,15 +60,39 @@ def calc_median_spectrum(waveforms):
     median_spectrum: numpy.ndarray
         Median of DFT of all waveforms.
     '''
-    spectra = scipy.fft.rfft(waveforms, axis=1)
-    median_spectrum = np.median(np.abs(spectra), axis=0)
+    spectra = scipy.fft.rfft(waveforms, axis=-1)
+    median_spectrum = np.median(np.abs(spectra), axis=-2)
     freqs = scipy.fft.rfftfreq(2048, d=(1/800e6))
     return freqs, median_spectrum
 
 
-def analyze_single_file(filepath, n_events=1000):
+def processed_spectra(data, rois, start_ch_words, station, n_events):
+    """Median spectra (3, 2, 1025) of the processed waveforms of the first n_events events.
+
+    The corrections are derived from all events given (see processing.derive_corrections), then the first n_events
+    go through the production processing (bitshift ROI correction, readout repair, offsets, stitching, artifact stage).
+    Returns (spectra, description); on any failure the spectra are NaN and the description says why, so the rest of
+    the file's monitoring still works.
+    """
+    try:
+        processing.check_available()
+        corrections = processing.derive_corrections(data, rois)
+        traces, description = processing.process_events(data[:n_events], rois[:n_events], start_ch_words[:n_events],
+                                                        station, corrections)
+    except Exception as err:
+        print(f"  No processed spectra for {station}: {err}", file=sys.stderr)
+        return np.full((3, 2, 1025), np.nan), f"failed: {err}"
+    # traces: (N_events, 3, 2, 2048) -> spectra over the events of each antenna and channel
+    _, spectra = calc_median_spectrum(np.moveaxis(traces, 0, -2))
+    return spectra, description
+
+
+def analyze_single_file(filepath, n_events=1000, n_corr_events=N_CORR_EVENTS):
     """
     Main Logic: Reads header, extracts specific events, computes spectrum.
+
+    The spectra come from processed waveforms of the first n_events events, with corrections derived from the first
+    max(n_events, n_corr_events) events; RMS, ROIs, starting channels and rates come from the raw first n_events.
     """
     if not os.path.exists(filepath):
         print(f"File does not exist: {filepath}", file=sys.stderr)
@@ -77,25 +104,24 @@ def analyze_single_file(filepath, n_events=1000):
         print(f"Skipping malformed filename: {filepath}", file=sys.stderr)
         return None
     
-    # 2. Get Event Offsets and Read Data
-    offsets = utils.get_first_n_event_offsets(filepath, n_events=n_events + 1)
+    # 2. Get Event Offsets and Read Data (more events than analysed, for the corrections of the processed spectra)
+    offsets = utils.get_first_n_event_offsets(filepath, n_events=max(n_events, n_corr_events) + 1)
     event_data = utils.parse_specific_events_from_offsets(filepath, offsets)
-    
-    # 3. Get Moni Data
-    waveform_data = event_data[0].reshape(event_data[0].shape[0], 3, 2, 4096)
-    spectra = np.zeros((3,2,1025))
-    for iant in range(3):
-        for ich in range(2):
-            wfs = waveform_data[:, iant, ich, :2048]
-            freq, spec = calc_median_spectrum(wfs)
-            spectra[iant, ich, :] = spec
 
+    # 3. Processed spectra
+    spectra, spectra_processing = processed_spectra(event_data[0], event_data[1], event_data[2], meta['station'],
+                                                    n_events)
+
+    # 4. Get Moni Data (raw, first n_events events)
+    waveforms = event_data[0][:n_events]
+    waveform_data = waveforms.reshape(waveforms.shape[0], 3, 2, 4096)
     rms = waveform_data.std(axis=-1)
-    rois = event_data[1]
-    start_chs = event_data[2]
-    rtcs = event_data[4]
+    rois = event_data[1][:n_events]
+    start_chs = event_data[2][:n_events]
+    rtcs = event_data[4][:n_events]
+    del event_data, waveforms, waveform_data
 
-    events_proc = len(event_data[0])
+    events_proc = len(rois)
     rtc_span = (rtcs[-1] - rtcs[0]) * 8.4211e-9  # 8.4211 ns per clock cycle
     rate_estimate = events_proc / rtc_span if rtc_span > 0 else -1 # in case something is wrong with the timestamps, give rate placeholder value of -1
 
@@ -105,6 +131,7 @@ def analyze_single_file(filepath, n_events=1000):
         "filename": meta['filename'],
         "events_processed": events_proc,
         "rate_estimate": rate_estimate,
+        "spectra_processing": spectra_processing,
         "spectra": spectra,
         "rms": rms,
         "roi": rois,
@@ -117,6 +144,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Analyze a single ARISE binary file.")
     parser.add_argument("file", help="Path to the .bin file")
     parser.add_argument("--events", type=int, default=1000, help="Number of events to read")
+    parser.add_argument("--corr-events", type=int, default=N_CORR_EVENTS,
+                        help=f"Events read to derive the corrections for the processed spectra (default {N_CORR_EVENTS})")
     parser.add_argument("--plot", action='store_true', help="Make plots for this file.")
     args = parser.parse_args()
 
@@ -124,7 +153,7 @@ if __name__ == "__main__":
         print(f"Error: File not found: {args.file}")
         sys.exit(1)
 
-    result = analyze_single_file(args.file, n_events=args.events)
+    result = analyze_single_file(args.file, n_events=args.events, n_corr_events=args.corr_events)
     
     if not result:
         print("Analysis failed.")
@@ -142,15 +171,19 @@ if __name__ == "__main__":
     for iant in range(3):
         for ich in range(2):
             plt.plot(freq[1:] / 1e6, spectra[iant][ich][1:], label=f"Ant {iant+1}, Ch {ich}", color=colors[iant*2 + ich], alpha=0.75)
-    plt.yscale('log')
-    plt.legend(ncol=3, loc='upper right')
-    plt.title(f"{result['station']} - {result['timestamp']} - raw spectrum")
+    if np.isfinite(spectra).any():
+        plt.yscale('log')
+        plt.legend(ncol=3, loc='upper right')
+    else:
+        plt.text(0.5, 0.5, f"No processed spectrum:\n{result['spectra_processing']}", ha='center', va='center',
+                 wrap=True, transform=plt.gca().transAxes)
+    plt.title(f"{result['station']} - {result['timestamp']} - processed spectrum")
     plt.xlabel("Frequency (MHz)")
     plt.ylabel("Median Spectrum (a.u.)")
     plt.xlim(0, 400)
 
     filename = result["filename"].split('.')[0]
-    plt.savefig(f"{filename}_spectrum_raw.png", bbox_inches='tight', dpi=350)
+    plt.savefig(f"{filename}_spectrum_processed.png", bbox_inches='tight', dpi=350)
 
     # plot rms
     rms = result['rms']

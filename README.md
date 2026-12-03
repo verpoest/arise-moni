@@ -6,7 +6,7 @@ Automated monitoring scripts for the ARISE radio array at the Pierre Auger Obser
 
 - **Health monitoring** (`scripts/monitor_health.sh`): Runs periodically to check disk usage on both the data and output drives, check network reachability in layers (WR-LEN switch, then TAXI DAQ) for each station, and if both layers are healthy, verify that data is being written (file freshness and size thresholds). CHK microcontroller reachability is also tracked silently and escalates to an email alert if a box is unreachable for over 12 hours. Uses sentinel files to deduplicate alerts — each new problem triggers one email, a follow-up is sent every 24 hours while the problem persists, and a resolved notification is sent when it clears. A daily heartbeat email lists any active issues (or confirms all systems healthy). Alerts go out via `mutt` and optionally Slack. Email send attempts (successes and failures) are logged to `mail_errors.log` in `LOG_DIR`.
 
-- **Daily processing** (`scripts/process_day.py`): Reads all binary `.bin` event files for the previous day, computes median power spectra, RMS noise levels, and event rates per station, and saves compressed numpy arrays and JSON stats to the archive.
+- **Daily processing** (`scripts/process_day.py`): Reads all binary `.bin` event files for the previous day, computes median power spectra, RMS noise levels, and event rates per station, and saves compressed numpy arrays and JSON stats to the archive. The spectra come from processed waveforms: the first `SPECTRA_CORR_EVENTS` events of each file (default 5000) give the ROI, capacitor and readout corrections, derived as arise-filter does, and the first 1000 events then go through the production processing of arise-proc (bitshift ROI correction, repair of readouts with a slipped ROI, capacitor and readout offsets, stitching, chip offsets, missing samples, mean of the two semi-cascaded copies). A file whose waveforms cannot be processed (too few events with consistent ROIs, arise-proc not installed) gets NaN spectra and the reason in `daily_stats.json` (`spectra_processing`); its RMS and rate are still analysed. RMS, ROI and starting-channel diagnostics stay on the raw data.
 
 - **Plot generation** (`scripts/process_day.py`): After processing, automatically generates PNG plots per station (spectrum, spectrogram, RMS violin plots) and a combined event-rate plot across all stations.
 
@@ -31,6 +31,8 @@ pip install numpy matplotlib scipy
 # Also requires mutt for email alerts
 ```
 
+The processed spectra also need [arisefilter](https://github.com/verpoest/SKALAFilter) and [ariseproc](https://github.com/verpoest/arise-proc) (branch `claude_improvements_ROI` or later for the bitshift ROI correction; `claude_improvements_artifacts` adds the full artifact stage), installed with `pip install -e .` in each checkout. Without them the monitoring still runs, but the spectrum plots say that there are no processed spectra.
+
 ### 2. Configure
 
 ```bash
@@ -47,6 +49,7 @@ Edit `config/common.env`:
 | `WEB_DIR` | Output directory for the HTML reports |
 | `EMAIL_RECIPIENTS` | Comma-separated list of alert email addresses |
 | `DISK_THRESHOLD_PERCENT` | Disk usage percentage that triggers an alert (applies to both drives) |
+| `SPECTRA_CORR_EVENTS` | Events read per file to derive the corrections for the processed spectra (default 5000; at least 1000 need consistent ROIs) |
 | `SLACK_WEBHOOK_URL` | Slack Workflow webhook URL for notifications (optional — leave empty to disable) |
 | `WRLEN_IP_1` … `WRLEN_IP_6` | IP addresses of the 6 WR-LEN switches (one per station) |
 | `TAXI_IP_1` … `TAXI_IP_6` | IP addresses of the 6 TAXI DAQ computers |
