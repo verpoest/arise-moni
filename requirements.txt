@@ -1,3 +1,6 @@
 numpy
 matplotlib
 scipy
+# For the processed spectra (process_day.py / analyze_file.py), not on PyPI; install editable from their repos:
+#   arisefilter  https://github.com/verpoest/SKALAFilter
+#   ariseproc    https://github.com/verpoest/arise-proc (branch claude_improvements_ROI or later; needs h5py)
