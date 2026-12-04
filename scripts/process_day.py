@@ -24,7 +24,7 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONF = utils.load_config(os.path.join(ROOT_DIR, "config", "common.env"))
 DATA_DIR = CONF.get("DATA_DIR", "./data")
 WEB_DIR = CONF.get("WEB_DIR", os.path.join(ROOT_DIR, "web"))
-# events read per file to derive the corrections for the processed spectra
+# events read per file to derive the corrections for the processed waveforms (spectra, RMS)
 SPECTRA_CORR_EVENTS = int(CONF.get("SPECTRA_CORR_EVENTS", analyze_file.N_CORR_EVENTS))
 
 # Define which keys from analyze_single_file are heavy Numpy arrays
@@ -108,7 +108,7 @@ def process_day(date_obj):
             'hours': [timestamp_to_hour(ts) for ts in timestamps],
             'filenames': [f['filename'] for f in file_list],
             'rate_estimates': [f['rate_estimate'] for f in file_list],
-            'spectra_processing': [f['spectra_processing'] for f in file_list]
+            'processing': [f['processing'] for f in file_list]
         }
         
         metadata_for_json[station] = []
@@ -168,14 +168,14 @@ def generate_daily_plots(station_data, output_dir):
         Key: Station Name (e.g., 's1')
         Value: Dict containing stacked arrays:
                - 'spectra': (N_files, 3, 2, 1025), median spectra of the processed waveforms
-               - 'rms':     (N_files, N_events, 3, 2)
+               - 'rms':     (N_files, N_events, 3, 2), RMS of the processed waveforms
                - 'roi':     (N_files, N_events, 3)
                - 'start_ch':(N_files, N_events, 3)
                - 'timestamps': List of strings
                - 'hours':   List of ints (0-23), rounded from timestamps
                - 'rate_estimates': List of floats
-               - 'spectra_processing': List of strings, how each file's spectra were processed
-                 ("failed: ..." where they are NaN)
+               - 'processing': List of strings, how each file's waveforms were processed
+                 ("failed: ..." where its spectra and RMS are NaN)
     output_dir : str
         Path where PNGs should be saved.
     """
@@ -191,12 +191,11 @@ def generate_daily_plots(station_data, output_dir):
         hours = data['hours']
         day = timestamps[0].split('T')[0]
 
-        # Files whose waveforms could not be processed have NaN spectra (reason in 'spectra_processing')
+        # Files whose waveforms could not be processed have NaN spectra and RMS (reason in 'processing')
         spectra_ok = np.isfinite(data['spectra']).all(axis=(1, 2, 3))
         no_spectra_note = None
         if not spectra_ok.any():
-            reasons = sorted(set(data['spectra_processing']))
-            no_spectra_note = "No processed spectra:\n" + "\n".join(reasons[:3])
+            no_spectra_note = no_processing_note("spectra", data['processing'])
 
         # Daily median spectrum (all antennas, all channels) over the files with processed spectra
         freq = scipy.fft.rfftfreq(2048, d=(1/800e6))
@@ -252,7 +251,7 @@ def generate_daily_plots(station_data, output_dir):
         plt.close()
 
         # RMS stability
-        plot_daily_rms_violins(station, data['rms'], hours, output_dir)
+        plot_daily_rms_violins(station, data['rms'], hours, output_dir, processing=data['processing'])
 
     # all-station plots
     color_map = {1: 'blue', 2: 'orange', 3: 'green', 4: 'red', 5: 'purple', 6: 'brown'}
@@ -288,16 +287,24 @@ def generate_daily_plots(station_data, output_dir):
 
 
 
-def plot_daily_rms_violins(station, rms_data, hours, output_dir):
+def no_processing_note(what, processing):
+    """Placeholder text for a plot of a station without any processed file: the (first few) reasons."""
+    reasons = sorted(set(p for p in processing if p.startswith("failed")))
+    return f"No processed {what}:\n" + "\n".join(reasons[:3])
+
+
+def plot_daily_rms_violins(station, rms_data, hours, output_dir, processing=None):
     """
-    rms_data: (N_files, N_events, 3, 2)
+    rms_data: (N_files, N_events, 3, 2), RMS of the processed waveforms; NaN for files that could not be processed
     hours: list of integer hours (0-23) corresponding to each file
+    processing: list of strings per file, how its waveforms were processed (for the placeholder text)
     Plots grouped violin plots (3 antennas side-by-side) at real hour positions.
     """
     # 1. Average over channels (last axis) -> Shape: (N_files, N_events, 3)
     rms_avg_ch = np.mean(rms_data, axis=-1)
 
     N_files, N_events, N_ants = rms_avg_ch.shape
+    files_ok = [i for i in range(N_files) if np.isfinite(rms_avg_ch[i]).all()]
 
     # 2. Setup Figure
     fig, ax = plt.subplots(figsize=(16, 6))
@@ -307,10 +314,14 @@ def plot_daily_rms_violins(station, rms_data, hours, output_dir):
 
     offsets = [-0.25, 0, 0.25]
 
+    if not files_ok:
+        ax.text(0.5, 0.5, no_processing_note("RMS", processing or []), ha='center', va='center', wrap=True,
+                transform=ax.transAxes)
+
     # 3. Loop through antennas
-    for i_ant in range(3):
-        dataset = [rms_avg_ch[i, :, i_ant] for i in range(N_files)]
-        positions = [hours[i] + offsets[i_ant] for i in range(N_files)]
+    for i_ant in range(3 if files_ok else 0):
+        dataset = [rms_avg_ch[i, :, i_ant] for i in files_ok]
+        positions = [hours[i] + offsets[i_ant] for i in files_ok]
 
         parts = ax.violinplot(
             dataset,
@@ -331,7 +342,8 @@ def plot_daily_rms_violins(station, rms_data, hours, output_dir):
         parts['cmedians'].set_linewidth(1.2)
 
     # 4. Final Formatting
-    ax.set_title(f"{station} - RMS Distribution by Antenna")
+    n_note = f" ({len(files_ok)}/{N_files} files)" if len(files_ok) < N_files else ""
+    ax.set_title(f"{station} - RMS Distribution by Antenna (processed){n_note}")
     ax.set_ylabel("RMS (ADC)")
     ax.set_xlabel("Hour (UTC)")
 
@@ -339,7 +351,12 @@ def plot_daily_rms_violins(station, rms_data, hours, output_dir):
     ax.set_xticks(range(24))
     ax.set_xticklabels([f"{h}:00" for h in range(24)], rotation=45, ha='right')
 
-    ax.set_ylim(30, 360)
+    # processed RMS is ~35-45 ADC; the top follows the data so that a noisy hour stays visible, while single
+    # outlier events (pulses, a beacon) above the 99th percentile of every file do not squash the scale
+    top = 100
+    if files_ok:
+        top = max(top, 1.1 * max(np.percentile(rms_avg_ch[i], 99) for i in files_ok))
+    ax.set_ylim(20, top)
 
     ax.grid(True, axis='y', linestyle='--', alpha=0.5)
 
