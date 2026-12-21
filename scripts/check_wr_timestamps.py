@@ -165,7 +165,11 @@ def check(path, full=False, tol_s=300, max_bad_frac=0.05, min_bad_count=3):
 
     # 2. SPAN: WR must advance with the free-running RTC. Deviations are taken
     #    about their own median so that a corrupt first block shifts nothing.
-    span_dev = [(s - wr_secs[0]) - (t - rtc[0]) * RTC_TICK_S
+    #    The WR elapsed time is unwrapped like the START drift: in the file
+    #    that spans New Year the tail blocks restart at day 1, which would
+    #    otherwise read as the WR jumping back a whole year.
+    span_dev = [unwrap_year_boundary(s - wr_secs[0], dt.year)
+                - (t - rtc[0]) * RTC_TICK_S
                 for s, t in zip(wr_secs, rtc)]
     span_ref = median(span_dev)
     span_dev = [d - span_ref for d in span_dev]
