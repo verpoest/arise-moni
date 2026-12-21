@@ -37,7 +37,7 @@ for STATION in $STATIONS; do
         0)       ACTION="CLEAR    would clear the alert" ;;
         1)       ACTION="FIRE     WR timestamps wrong (unsynced, stalled or jumped)" ;;
         3)       ACTION="FIRE     no WR timestamps in the file" ;;
-        2|124)   ACTION="neutral  inconclusive, sentinel untouched" ;;
+        2|4|124) ACTION="neutral  inconclusive or checker crashed, sentinel untouched" ;;
         126|127) ACTION="FIRE     the checker itself could not be run" ;;
         *)       ACTION="?        unexpected exit code" ;;
     esac

@@ -40,6 +40,8 @@ Exit codes (so the health monitors can branch on it):
     3  the file contains no WR (0x8000) blocks at all. In a file that is still
        being written this can be normal; in a closed, fully written file it
        means the WR is not delivering timestamps, and the caller should alert.
+    4  the checker crashed (unexpected exception); neutral, like 2, so a
+       checker bug is never reported as a wrong clock
 """
 
 import argparse
@@ -164,14 +166,16 @@ def check(path, full=False, tol_s=300, max_bad_frac=0.05, min_bad_count=3):
     start_bad = abs(start_drift) > tol_s
 
     # 2. SPAN: WR must advance with the free-running RTC. Deviations are taken
-    #    about their own median so that a corrupt first block shifts nothing.
+    #    about the median of the HEAD blocks, so a corrupt first block shifts
+    #    nothing and a mid-file jump shows at full size (centring on all blocks
+    #    would split a jump D into +-D/2 and hide jumps of up to 2*tol).
     #    The WR elapsed time is unwrapped like the START drift: in the file
     #    that spans New Year the tail blocks restart at day 1, which would
     #    otherwise read as the WR jumping back a whole year.
     span_dev = [unwrap_year_boundary(s - wr_secs[0], dt.year)
                 - (t - rtc[0]) * RTC_TICK_S
                 for s, t in zip(wr_secs, rtc)]
-    span_ref = median(span_dev)
+    span_ref = median(span_dev[:N_EDGE_BLOCKS])
     span_dev = [d - span_ref for d in span_dev]
     n_span_bad, span_bad = count_bad(span_dev, tol_s, max_bad_frac, min_bad_count)
     worst_span = max(span_dev, key=abs)
@@ -211,7 +215,8 @@ def main():
 
     def finish(code):
         meaning = {0: "ok", 1: "MISMATCH", 2: "could not evaluate",
-                   3: "no WR timestamps in the file"}.get(code, "unexpected")
+                   3: "no WR timestamps in the file",
+                   4: "checker crashed"}.get(code, "unexpected")
         if from_cli:
             sys.exit(code)
         print(f"exit code {code}: {meaning}")
@@ -227,7 +232,13 @@ def main():
         print(f"File not found: {args.file}", file=sys.stderr)
         return finish(2)
 
-    return finish(check(args.file, full=full, tol_s=tolerance))
+    # An uncaught exception would exit 1, the MISMATCH code.
+    try:
+        code = check(args.file, full=full, tol_s=tolerance)
+    except Exception as e:
+        print(f"WR check crashed: {type(e).__name__}: {e}", file=sys.stderr)
+        code = 4
+    return finish(code)
 
 
 if __name__ == "__main__":

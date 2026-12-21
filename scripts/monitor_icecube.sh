@@ -131,8 +131,8 @@ if [ $WRLEN_OK -eq 1 ] && [ $TAXI_OK -eq 1 ] && [ -n "$ICECUBE_DATA_DIR" ]; then
                     fire_sentinel "$WRTS_SENTINEL" wrts icecube \
                         "[FAIL] IceCube: No WR timestamps in the last completed file (White Rabbit may be dead or unconfigured). -- $WRTS_OUT"
                     ;;
-                2|124)
-                    # Cannot evaluate this file (unparseable/unreadable) or the
+                2|4|124)
+                    # Cannot evaluate this file (unparseable/unreadable), the checker crashed, or the
                     # check timed out. Neutral for alerting, but say so: silence
                     # here is indistinguishable from the check never running.
                     echo "IceCube: WR check inconclusive (rc=$WRTS_RC) on $(basename "$WRTS_FILE") -- $WRTS_OUT"

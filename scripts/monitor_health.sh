@@ -201,8 +201,8 @@ for i in {1..6}; do
                         fire_sentinel "$WRTS_SENTINEL" wrts "$STATION" \
                             "[FAIL] Station $STATION: No WR timestamps in the last completed file (White Rabbit may be dead or unconfigured). -- $WRTS_OUT"
                         ;;
-                    2|124)
-                        # Cannot evaluate this file (unparseable/unreadable) or the
+                    2|4|124)
+                        # Cannot evaluate this file (unparseable/unreadable), the checker crashed, or the
                         # check timed out. Neutral for alerting, but say so: silence
                         # here is indistinguishable from the check never running.
                         echo "Station $STATION: WR check inconclusive (rc=$WRTS_RC) on $(basename "$WRTS_FILE") -- $WRTS_OUT"
