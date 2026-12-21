@@ -172,6 +172,7 @@ for i in {1..6}; do
                 # python3 exits 2 when it cannot open the script -- the same code
                 # we treat as "cannot evaluate this file". Without this guard a
                 # missing checker disables the WR check silently and forever.
+                WRTS_OUT=""
                 if [ ! -f "$WRTS_CHECKER" ]; then
                     fire_sentinel "$WRTS_SENTINEL" wrts "$STATION" \
                         "[FAIL] Station $STATION: WR timestamp checker missing at $WRTS_CHECKER"
@@ -180,37 +181,45 @@ for i in {1..6}; do
                     WRTS_OUT=$(timeout 60 python3 "$WRTS_CHECKER" "$WRTS_FILE" 2>&1)
                     WRTS_RC=$?
                 fi
+                # full checker output to the log; the alert text below stays one plain sentence
+                if [ $WRTS_RC -ne 0 ] && [ $WRTS_RC -ne 2 ] && [ $WRTS_RC -ne 124 ] && [ -n "$WRTS_OUT" ]; then
+                    echo "Station $STATION: WR checker output for $(basename "$WRTS_FILE") (rc=$WRTS_RC): $WRTS_OUT"
+                fi
                 case $WRTS_RC in
                     0)
                         clear_sentinel "$WRTS_SENTINEL" wrts "$STATION" \
                             "Station $STATION: WR timestamps match the filename again."
                         ;;
                     1)
+                        WRTS_WHY=$(printf '%s\n' "$WRTS_OUT" | sed -n 's/^Reason: //p' | head -n 1)
+                        # rc 1 is also what an uncaught Python exception returns
+                        [ -n "$WRTS_WHY" ] || WRTS_WHY="the checker failed without a verdict (output in the health log)"
                         fire_sentinel "$WRTS_SENTINEL" wrts "$STATION" \
-                            "[FAIL] Station $STATION: WR timestamp mismatch -- the White Rabbit is on the wrong time [start], or stalled/jumped during the file [span] -- $WRTS_OUT"
+                            "[FAIL] Station $STATION: WR timestamps wrong: $WRTS_WHY"
                         ;;
                     3)
                         # A closed, full-size file with no WR blocks at all: the
                         # WR is delivering nothing, which is a fault in its own
                         # right and would otherwise pass unnoticed.
                         fire_sentinel "$WRTS_SENTINEL" wrts "$STATION" \
-                            "[FAIL] Station $STATION: no WR timestamps in the last completed file (White Rabbit may be dead or unconfigured) -- $WRTS_OUT"
+                            "[FAIL] Station $STATION: No WR timestamps in the last completed file (White Rabbit may be dead or unconfigured)"
                         ;;
                     2|124)
                         # Cannot evaluate this file (unparseable/unreadable) or the
                         # check timed out. Neutral for alerting, but say so: silence
                         # here is indistinguishable from the check never running.
-                        echo "Station $STATION: WR check inconclusive (rc=$WRTS_RC) on $(basename "$WRTS_FILE") -- $WRTS_OUT"
+                        if [ $WRTS_RC -eq 124 ]; then WRTS_WHY="timed out after 60 s"; else WRTS_WHY="${WRTS_OUT##*: }"; fi
+                        echo "Station $STATION: WR check inconclusive on $(basename "$WRTS_FILE"): $WRTS_WHY"
                         ;;
                     126|127)
                         # The checker itself could not be run -- missing python3,
                         # not executable, wrong path. That is a deployment fault
                         # that would otherwise disable this check forever, unseen.
                         fire_sentinel "$WRTS_SENTINEL" wrts $STATION \
-                            "[FAIL] Station $STATION: the WR timestamp checker could not be run (rc=$WRTS_RC) -- $WRTS_OUT"
+                            "[FAIL] Station $STATION: the WR timestamp checker could not be run (python3 or timeout missing or not executable, rc=$WRTS_RC)"
                         ;;
                     *)
-                        echo "Station $STATION: WR check returned unexpected rc=$WRTS_RC -- $WRTS_OUT"
+                        echo "Station $STATION: WR check returned unexpected rc=$WRTS_RC on $(basename "$WRTS_FILE")"
                         ;;
                 esac
                 if [ $WRTS_RC -eq 0 ] || [ $WRTS_RC -eq 1 ] || [ $WRTS_RC -eq 3 ]; then

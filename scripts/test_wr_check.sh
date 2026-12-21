@@ -35,12 +35,14 @@ for STATION in $STATIONS; do
     OUT=$(timeout 60 python3 "$CHECKER" "$FILE" 2>&1); RC=$?
     case $RC in
         0)       ACTION="CLEAR    would clear the alert" ;;
-        1)       ACTION="FIRE     WR timestamps wrong (unsynced, stalled or jumped)" ;;
+        1)       WHY=$(printf '%s\n' "$OUT" | sed -n 's/^Reason: //p' | head -n 1)
+                 ACTION="FIRE     WR timestamps wrong: ${WHY:-the checker failed without a verdict}" ;;
         3)       ACTION="FIRE     no WR timestamps in the file" ;;
         2|124)   ACTION="neutral  inconclusive, sentinel untouched" ;;
         126|127) ACTION="FIRE     the checker itself could not be run" ;;
         *)       ACTION="?        unexpected exit code" ;;
     esac
     printf '%-4s %-8s rc=%-3s %s\n' "$STATION" "${ACTION%% *}" "$RC" "${ACTION#* }"
-    printf '     file: %s\n     %s\n' "$(basename "$FILE")" "$OUT"
+    printf '     file: %s\n' "$(basename "$FILE")"
+    printf '%s\n' "$OUT" | sed 's/^/     /'
 done

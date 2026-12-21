@@ -92,6 +92,18 @@ def unwrap_year_boundary(drift, year):
     return drift
 
 
+def human_duration(seconds):
+    """Signed duration in the largest sensible unit, e.g. '+3600 s' -> '+1.0 h'."""
+    size = abs(seconds)
+    if size < 120:
+        return f"{seconds:+.0f} s"
+    if size < 3600:
+        return f"{seconds / 60:+.1f} min"
+    if size < 2 * 86400:
+        return f"{seconds / 3600:+.1f} h"
+    return f"{seconds / 86400:+.1f} days"
+
+
 def median(values):
     ordered = sorted(values)
     mid = len(ordered) // 2
@@ -180,6 +192,15 @@ def check(path, full=False, tol_s=300, max_bad_frac=0.05, min_bad_count=3):
           + f"tol={tol_s}s -> {verdict}"
           + (" [start]" if start_bad else "")
           + (" [span]" if span_bad else ""))
+    if start_bad or span_bad:
+        # One plain sentence for the alert; the line above stays in the log.
+        reasons = []
+        if start_bad:
+            reasons.append(f"they differ from the file name time by {human_duration(start_drift)}")
+        if span_bad:
+            reasons.append(f"they stalled or jumped by up to {human_duration(worst_span)} during the file "
+                           f"({n_span_bad} of {len(blocks)} sampled timestamps affected)")
+        print("Reason: " + "; ".join(reasons))
     return 1 if (start_bad or span_bad) else 0
 
 
