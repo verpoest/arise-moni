@@ -183,18 +183,23 @@ for i in {1..6}; do
                 case $WRTS_RC in
                     0)
                         clear_sentinel "$WRTS_SENTINEL" wrts "$STATION" \
-                            "Station $STATION: WR timestamps match the filename again."
+                            "Station $STATION: WR timestamps OK again."
                         ;;
                     1)
+                        # [start]: WR on the wrong time; [span]: WR stalled/jumped mid-file.
+                        case "$WRTS_OUT" in
+                            *"[start]"*) WRTS_WHY="do not match the filename time (off by $(grep -o 'start_drift=[^ ]*' <<< "$WRTS_OUT" | cut -d= -f2))" ;;
+                            *)           WRTS_WHY="stalled or jumped during the file (by $(grep -o 'span_dev_max=[^ ]*' <<< "$WRTS_OUT" | cut -d= -f2))" ;;
+                        esac
                         fire_sentinel "$WRTS_SENTINEL" wrts "$STATION" \
-                            "[FAIL] Station $STATION: WR timestamp mismatch -- the White Rabbit is on the wrong time [start], or stalled/jumped during the file [span] -- $WRTS_OUT"
+                            "[FAIL] Station $STATION: WR timestamps $WRTS_WHY. -- $WRTS_OUT"
                         ;;
                     3)
                         # A closed, full-size file with no WR blocks at all: the
                         # WR is delivering nothing, which is a fault in its own
                         # right and would otherwise pass unnoticed.
                         fire_sentinel "$WRTS_SENTINEL" wrts "$STATION" \
-                            "[FAIL] Station $STATION: no WR timestamps in the last completed file (White Rabbit may be dead or unconfigured) -- $WRTS_OUT"
+                            "[FAIL] Station $STATION: No WR timestamps in the last completed file (White Rabbit may be dead or unconfigured). -- $WRTS_OUT"
                         ;;
                     2|124)
                         # Cannot evaluate this file (unparseable/unreadable) or the
@@ -206,8 +211,8 @@ for i in {1..6}; do
                         # The checker itself could not be run -- missing python3,
                         # not executable, wrong path. That is a deployment fault
                         # that would otherwise disable this check forever, unseen.
-                        fire_sentinel "$WRTS_SENTINEL" wrts $STATION \
-                            "[FAIL] Station $STATION: the WR timestamp checker could not be run (rc=$WRTS_RC) -- $WRTS_OUT"
+                        fire_sentinel "$WRTS_SENTINEL" wrts "$STATION" \
+                            "[FAIL] Station $STATION: WR timestamp check could not run (rc=$WRTS_RC). -- $WRTS_OUT"
                         ;;
                     *)
                         echo "Station $STATION: WR check returned unexpected rc=$WRTS_RC -- $WRTS_OUT"
