@@ -36,9 +36,9 @@ for STATION in $STATIONS; do
     case $RC in
         0)       ACTION="CLEAR    would clear the alert" ;;
         1)       WHY=$(printf '%s\n' "$OUT" | sed -n 's/^Reason: //p' | head -n 1)
-                 ACTION="FIRE     WR timestamps wrong: ${WHY:-the checker failed without a verdict}" ;;
+                 ACTION="FIRE     WR timestamps wrong: ${WHY:-the checker gave no reason}" ;;
         3)       ACTION="FIRE     no WR timestamps in the file" ;;
-        2|124)   ACTION="neutral  inconclusive, sentinel untouched" ;;
+        2|4|124) ACTION="neutral  inconclusive or checker crashed, sentinel untouched" ;;
         126|127) ACTION="FIRE     the checker itself could not be run" ;;
         *)       ACTION="?        unexpected exit code" ;;
     esac
